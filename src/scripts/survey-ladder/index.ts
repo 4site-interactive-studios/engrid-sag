@@ -9,8 +9,7 @@
  * - questions.ts: reading each question's field and its saved answer
  * - recent-answers.ts: questions answered in this browser in the last 10
  *   minutes, for while EN still renders an empty merge tag right after an
- *   answer (field names only, nothing about the supporter; the survey's
- *   thank-you page learns the field from its URL)
+ *   answer (field names only, nothing about the supporter)
  * - parent-page.ts: the donation thank-you page that embeds the survey, and
  *   the brand opt-in submission
  * - shared.ts: constants and helpers every role uses

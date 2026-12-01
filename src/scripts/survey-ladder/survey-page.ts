@@ -13,9 +13,9 @@ import {
   reportRawMergeTags,
 } from "./questions";
 import {
-  ANSWERED_PARAM,
   answeredOnThisDevice,
-  rememberAnsweredFromUrl,
+  confirmSaved,
+  rememberSubmitted,
 } from "./recent-answers";
 import {
   LADDER_PARAM,
@@ -31,7 +31,7 @@ const THANK_YOU_CLASS = "survey-ladder-thank-you";
 
 export function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
-  rememberAnsweredFromUrl();
+  confirmSaved();
 
   const embedded = isEmbeddedOnThankYouPage();
 
@@ -123,6 +123,9 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
     form.validate = false;
   });
 
+  // Remembered once the survey's thank-you page loads (recent-answers.ts)
+  form.onSubmit.subscribe(() => rememberSubmitted(current.fieldName));
+
   const step = formBlocks.indexOf(current.formBlock) + 1;
   const total = formBlocks.length;
 
@@ -140,17 +143,12 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   // The survey's thank-you page gets ?chain&survey_ladder=1 too. With ?chain,
   // ENgrid's iFrame doesn't ask the parent to scroll when it loads
   // (iframe.js shouldScroll), and the flag keeps ladder mode there without
-  // ENgrid's parent URL check. The answered field lets it remember the answer
-  // (recent-answers.ts). EN doesn't carry the query by itself
+  // ENgrid's parent URL check. EN doesn't carry the query by itself
   const enForm = ENGrid.enForm;
   if (enForm?.action) {
     const action = new URL(enForm.action, window.location.href);
     action.searchParams.set("chain", "");
     action.searchParams.set(LADDER_PARAM, "1");
-    action.searchParams.set(
-      ANSWERED_PARAM,
-      current.fieldName.replace(/^supporter\./, "")
-    );
     enForm.action = action.toString();
   }
 

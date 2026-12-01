@@ -17,7 +17,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Tuesday, December 1, 2026 @ 13:14:35 ET
+ *  Date: Tuesday, December 1, 2026 @ 13:28:49 ET
  *  By: rcw-015crmhcbdw61kq4jeiw2zzy
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -28786,42 +28786,52 @@ function parseSaved(text, options, singleValue) {
  * browser within those 10 minutes also skips them. If the browser blocks
  * storage, this does nothing and the ladder works from the merge tags alone.
  *
- * The ladder adds the answered field to the form's action URL
- * (?survey_ladder_answered=NOT_TAGGED_20), so the survey's own thank-you page,
- * which only loads once EN has saved the answer, knows what to remember.
+ * Two steps, because the survey's thank-you page can't tell which question was
+ * answered (EN opens it with a clean URL, dropping any query on the form's
+ * action):
+ * - on submit, the field waits in sessionStorage: the answer isn't saved yet,
+ *   and sessionStorage belongs to this tab only and goes away with it
+ * - when the survey's thank-you page loads, EN has saved it, so it moves to
+ *   localStorage, which every tab of this browser reads
  * Overview in index.ts
  */
 
 
-const ANSWERED_PARAM = "survey_ladder_answered";
 const ANSWERED_KEY = "engrid-survey-ladder-answered"; // localStorage
+const PENDING_KEY = "engrid-survey-ladder-pending"; // sessionStorage
 const KEEP_MS = 10 * 60 * 1000;
 
 // Field name → when the answer was saved
 
+// On submit: the answer isn't saved yet (EN can still return an error)
+function rememberSubmitted(fieldName) {
+  const pending = {
+    page: Number(engrid_ENGrid.getPageID()),
+    field: fieldName
+  };
+  writeJson("sessionStorage", PENDING_KEY, pending);
+}
+
 /**
- * On every page load: on the survey's thank-you page (page 2 or later, with
- * the field in the URL), the answer is saved, so it's remembered. An EN error
- * shows page 1 again, so nothing is remembered then
+ * On every page load: on the survey's own thank-you page (same page ID, page
+ * 2 or later), the pending answer is saved, so it moves to localStorage. An
+ * EN error shows page 1 again, so nothing moves then
  */
-function rememberAnsweredFromUrl() {
+function confirmSaved() {
+  const pending = readJson("sessionStorage", PENDING_KEY);
+  if (!pending) return;
   if (engrid_ENGrid.getPageNumber() <= 1) return;
-  const key = engrid_ENGrid.getUrlParameter(ANSWERED_PARAM);
-  if (typeof key !== "string" || !/^[A-Za-z0-9_]+$/.test(key)) return;
-  const fieldName = `supporter.${key}`;
-  const answered = prune(readAnswered());
-  answered[fieldName] = Date.now();
-  try {
-    window.localStorage.setItem(ANSWERED_KEY, JSON.stringify(answered));
-    logger.log(`Remembered the answer to ${fieldName} in this browser`);
-  } catch (e) {
-    // Blocked or full: the ladder works from the merge tags alone
-  }
+  if (pending.page !== Number(engrid_ENGrid.getPageID())) return;
+  const answered = prune(readJson("localStorage", ANSWERED_KEY));
+  answered[pending.field] = Date.now();
+  writeJson("localStorage", ANSWERED_KEY, answered);
+  removeItem("sessionStorage", PENDING_KEY);
+  logger.log(`Remembered the answer to ${pending.field} in this browser`);
 }
 
 // Answered in this browser in the last 10 minutes
 function answeredOnThisDevice(fieldName) {
-  const at = readAnswered()?.[fieldName];
+  const at = readJson("localStorage", ANSWERED_KEY)?.[fieldName];
   return typeof at === "number" && Date.now() - at < KEEP_MS;
 }
 
@@ -28836,13 +28846,27 @@ function prune(answered) {
   return kept;
 }
 
-// Storage can throw (blocked, private mode): treated as empty
-function readAnswered() {
+// Storage can throw (blocked, private mode, full): treated as empty
+function readJson(kind, key) {
   try {
-    const value = window.localStorage.getItem(ANSWERED_KEY);
+    const value = window[kind].getItem(key);
     return value ? JSON.parse(value) : null;
   } catch (e) {
     return null;
+  }
+}
+function writeJson(kind, key, value) {
+  try {
+    window[kind].setItem(key, JSON.stringify(value));
+  } catch (e) {
+    // Blocked or full: the ladder works from the merge tags alone
+  }
+}
+function removeItem(kind, key) {
+  try {
+    window[kind].removeItem(key);
+  } catch (e) {
+    // Blocked: nothing to remove
   }
 }
 ;// ./src/scripts/survey-ladder/survey-page.ts
@@ -28862,7 +28886,7 @@ const ERROR_FALLBACK = "Please choose at least one option.";
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
 function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
-  rememberAnsweredFromUrl();
+  confirmSaved();
   const embedded = isEmbeddedOnThankYouPage();
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
@@ -28936,6 +28960,9 @@ function runLadder(formBlocks, questions) {
     engrid_ENGrid.setError(current.field, errorMessage());
     form.validate = false;
   });
+
+  // Remembered once the survey's thank-you page loads (recent-answers.ts)
+  form.onSubmit.subscribe(() => rememberSubmitted(current.fieldName));
   const step = formBlocks.indexOf(current.formBlock) + 1;
   const total = formBlocks.length;
 
@@ -28949,14 +28976,12 @@ function runLadder(formBlocks, questions) {
   // The survey's thank-you page gets ?chain&survey_ladder=1 too. With ?chain,
   // ENgrid's iFrame doesn't ask the parent to scroll when it loads
   // (iframe.js shouldScroll), and the flag keeps ladder mode there without
-  // ENgrid's parent URL check. The answered field lets it remember the answer
-  // (recent-answers.ts). EN doesn't carry the query by itself
+  // ENgrid's parent URL check. EN doesn't carry the query by itself
   const enForm = engrid_ENGrid.enForm;
   if (enForm?.action) {
     const action = new URL(enForm.action, window.location.href);
     action.searchParams.set("chain", "");
     action.searchParams.set(LADDER_PARAM, "1");
-    action.searchParams.set(ANSWERED_PARAM, current.fieldName.replace(/^supporter\./, ""));
     enForm.action = action.toString();
   }
 
@@ -29023,8 +29048,7 @@ function hideSurvey(reason) {
  * - questions.ts: reading each question's field and its saved answer
  * - recent-answers.ts: questions answered in this browser in the last 10
  *   minutes, for while EN still renders an empty merge tag right after an
- *   answer (field names only, nothing about the supporter; the survey's
- *   thank-you page learns the field from its URL)
+ *   answer (field names only, nothing about the supporter)
  * - parent-page.ts: the donation thank-you page that embeds the survey, and
  *   the brand opt-in submission
  * - shared.ts: constants and helpers every role uses
