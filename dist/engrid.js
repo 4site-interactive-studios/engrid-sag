@@ -17,7 +17,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Thursday, November 26, 2026 @ 14:05:06 ET
+ *  Date: Tuesday, December 1, 2026 @ 13:14:35 ET
  *  By: rcw-015crmhcbdw61kq4jeiw2zzy
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -28776,6 +28776,75 @@ function parseSaved(text, options, singleValue) {
   }
   return saved;
 }
+;// ./src/scripts/survey-ladder/recent-answers.ts
+/**
+ * Survey Ladder: remembers, in this browser, the questions just answered. The
+ * ladder reads answers from EN merge tags, and right after an answer EN can
+ * still render an empty merge tag for a while, so the next donation would show
+ * the same question again. Each answer is kept for 10 minutes. Nothing about
+ * the supporter is stored, only the field names: another supporter on the same
+ * browser within those 10 minutes also skips them. If the browser blocks
+ * storage, this does nothing and the ladder works from the merge tags alone.
+ *
+ * The ladder adds the answered field to the form's action URL
+ * (?survey_ladder_answered=NOT_TAGGED_20), so the survey's own thank-you page,
+ * which only loads once EN has saved the answer, knows what to remember.
+ * Overview in index.ts
+ */
+
+
+const ANSWERED_PARAM = "survey_ladder_answered";
+const ANSWERED_KEY = "engrid-survey-ladder-answered"; // localStorage
+const KEEP_MS = 10 * 60 * 1000;
+
+// Field name → when the answer was saved
+
+/**
+ * On every page load: on the survey's thank-you page (page 2 or later, with
+ * the field in the URL), the answer is saved, so it's remembered. An EN error
+ * shows page 1 again, so nothing is remembered then
+ */
+function rememberAnsweredFromUrl() {
+  if (engrid_ENGrid.getPageNumber() <= 1) return;
+  const key = engrid_ENGrid.getUrlParameter(ANSWERED_PARAM);
+  if (typeof key !== "string" || !/^[A-Za-z0-9_]+$/.test(key)) return;
+  const fieldName = `supporter.${key}`;
+  const answered = prune(readAnswered());
+  answered[fieldName] = Date.now();
+  try {
+    window.localStorage.setItem(ANSWERED_KEY, JSON.stringify(answered));
+    logger.log(`Remembered the answer to ${fieldName} in this browser`);
+  } catch (e) {
+    // Blocked or full: the ladder works from the merge tags alone
+  }
+}
+
+// Answered in this browser in the last 10 minutes
+function answeredOnThisDevice(fieldName) {
+  const at = readAnswered()?.[fieldName];
+  return typeof at === "number" && Date.now() - at < KEEP_MS;
+}
+
+// Drops answers older than 10 minutes (and anything not in this format)
+function prune(answered) {
+  const kept = {};
+  if (!answered) return kept;
+  Object.keys(answered).forEach(field => {
+    const at = answered[field];
+    if (typeof at === "number" && Date.now() - at < KEEP_MS) kept[field] = at;
+  });
+  return kept;
+}
+
+// Storage can throw (blocked, private mode): treated as empty
+function readAnswered() {
+  try {
+    const value = window.localStorage.getItem(ANSWERED_KEY);
+    return value ? JSON.parse(value) : null;
+  } catch (e) {
+    return null;
+  }
+}
 ;// ./src/scripts/survey-ladder/survey-page.ts
 /**
  * Survey Ladder: the survey page. Inside the iframe on a donation thank-you
@@ -28786,11 +28855,14 @@ function parseSaved(text, options, singleValue) {
 
 
 
+
 const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
 const ERROR_FALLBACK = "Please choose at least one option.";
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
 function runOnSurveyPage() {
+  // On the survey's thank-you page: remember the answer just saved
+  rememberAnsweredFromUrl();
   const embedded = isEmbeddedOnThankYouPage();
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
@@ -28815,7 +28887,8 @@ function runOnSurveyPage() {
 
 // One question per action: the first one the supporter hasn't answered
 function runLadder(formBlocks, questions) {
-  if (!engrid_ENGrid.getFieldValue("supporter.emailAddress")) {
+  const email = engrid_ENGrid.getFieldValue("supporter.emailAddress");
+  if (!email) {
     hideSurvey("Supporter not identified (no email)");
     return;
   }
@@ -28828,7 +28901,17 @@ function runLadder(formBlocks, questions) {
     return;
   }
   reportRawMergeTags(questions);
-  const current = usable.find(question => !isAnswered(question));
+
+  // Right after an answer, EN can still render its merge tag empty: questions
+  // answered in this browser in the last 10 minutes are skipped too
+  const current = usable.find(question => {
+    if (isAnswered(question)) return false;
+    if (answeredOnThisDevice(question.fieldName)) {
+      logger.log(`Skipping ${question.fieldName}: answered in this browser, not in the merge tag yet`);
+      return false;
+    }
+    return true;
+  });
   if (!current) {
     hideSurvey("Every question is answered");
     return;
@@ -28866,12 +28949,14 @@ function runLadder(formBlocks, questions) {
   // The survey's thank-you page gets ?chain&survey_ladder=1 too. With ?chain,
   // ENgrid's iFrame doesn't ask the parent to scroll when it loads
   // (iframe.js shouldScroll), and the flag keeps ladder mode there without
-  // ENgrid's parent URL check. EN doesn't carry the query by itself
+  // ENgrid's parent URL check. The answered field lets it remember the answer
+  // (recent-answers.ts). EN doesn't carry the query by itself
   const enForm = engrid_ENGrid.enForm;
   if (enForm?.action) {
     const action = new URL(enForm.action, window.location.href);
     action.searchParams.set("chain", "");
     action.searchParams.set(LADDER_PARAM, "1");
+    action.searchParams.set(ANSWERED_PARAM, current.fieldName.replace(/^supporter\./, ""));
     enForm.action = action.toString();
   }
 
@@ -28936,6 +29021,10 @@ function hideSurvey(reason) {
  * - survey-page.ts: the survey page, inside the iframe (the ladder) or opened
  *   directly, and the survey's own thank-you page
  * - questions.ts: reading each question's field and its saved answer
+ * - recent-answers.ts: questions answered in this browser in the last 10
+ *   minutes, for while EN still renders an empty merge tag right after an
+ *   answer (field names only, nothing about the supporter; the survey's
+ *   thank-you page learns the field from its URL)
  * - parent-page.ts: the donation thank-you page that embeds the survey, and
  *   the brand opt-in submission
  * - shared.ts: constants and helpers every role uses
@@ -29066,11 +29155,11 @@ const src_options = {
   RememberMe: true,
   Debug: App.getUrlParameter("debug") == "true" ? true : false,
   onLoad: () => {
+    IframeQueue.getInstance();
     // First and on its own, so an error elsewhere can't stop it. If it fails,
     // CSS keeps the survey hidden inside the thank-you page iframe
     // Parent mode on the donation page (submits the brand opt-in), embedded
     // mode on the opt-in page (fills the email and submits)
-    IframeQueue.getInstance();
     try {
       new SurveyLadder();
     } catch (e) {

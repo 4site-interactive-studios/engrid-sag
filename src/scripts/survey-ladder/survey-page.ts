@@ -13,6 +13,11 @@ import {
   reportRawMergeTags,
 } from "./questions";
 import {
+  ANSWERED_PARAM,
+  answeredOnThisDevice,
+  rememberAnsweredFromUrl,
+} from "./recent-answers";
+import {
   LADDER_PARAM,
   isEmbeddedOnThankYouPage,
   logger,
@@ -25,6 +30,9 @@ const ERROR_FALLBACK = "Please choose at least one option.";
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
 
 export function runOnSurveyPage() {
+  // On the survey's thank-you page: remember the answer just saved
+  rememberAnsweredFromUrl();
+
   const embedded = isEmbeddedOnThankYouPage();
 
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
@@ -58,7 +66,8 @@ export function runOnSurveyPage() {
 
 // One question per action: the first one the supporter hasn't answered
 function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
-  if (!ENGrid.getFieldValue("supporter.emailAddress")) {
+  const email = ENGrid.getFieldValue("supporter.emailAddress");
+  if (!email) {
     hideSurvey("Supporter not identified (no email)");
     return;
   }
@@ -74,7 +83,18 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   }
   reportRawMergeTags(questions);
 
-  const current = usable.find((question) => !isAnswered(question));
+  // Right after an answer, EN can still render its merge tag empty: questions
+  // answered in this browser in the last 10 minutes are skipped too
+  const current = usable.find((question) => {
+    if (isAnswered(question)) return false;
+    if (answeredOnThisDevice(question.fieldName)) {
+      logger.log(
+        `Skipping ${question.fieldName}: answered in this browser, not in the merge tag yet`
+      );
+      return false;
+    }
+    return true;
+  });
   if (!current) {
     hideSurvey("Every question is answered");
     return;
@@ -120,12 +140,17 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   // The survey's thank-you page gets ?chain&survey_ladder=1 too. With ?chain,
   // ENgrid's iFrame doesn't ask the parent to scroll when it loads
   // (iframe.js shouldScroll), and the flag keeps ladder mode there without
-  // ENgrid's parent URL check. EN doesn't carry the query by itself
+  // ENgrid's parent URL check. The answered field lets it remember the answer
+  // (recent-answers.ts). EN doesn't carry the query by itself
   const enForm = ENGrid.enForm;
   if (enForm?.action) {
     const action = new URL(enForm.action, window.location.href);
     action.searchParams.set("chain", "");
     action.searchParams.set(LADDER_PARAM, "1");
+    action.searchParams.set(
+      ANSWERED_PARAM,
+      current.fieldName.replace(/^supporter\./, "")
+    );
     enForm.action = action.toString();
   }
 
