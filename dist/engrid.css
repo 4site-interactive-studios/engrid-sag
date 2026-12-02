@@ -19,7 +19,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Tuesday, December 1, 2026 @ 13:28:49 ET
+ *  Date: Wednesday, December 2, 2026 @ 13:56:36 ET
  *  By: rcw-015crmhcbdw61kq4jeiw2zzy
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -9392,6 +9392,13 @@ body[data-engrid-survey-ladder=ladder] .body-main{
   border:7px double var(--color_cta);
   box-sizing:border-box;
   padding:1.25rem;
+}
+
+body[data-engrid-survey-ladder=ladder] .survey-ladder .en__field>.en__field__label:not(.en__field__label--item){
+  padding-top:0;
+}
+body[data-engrid-survey-ladder=ladder] .en__submit button{
+  margin-bottom:0;
 }
 
 body[data-engrid-survey-ladder=ladder][data-engrid-survey-ladder-step=thank-you] .body-main{

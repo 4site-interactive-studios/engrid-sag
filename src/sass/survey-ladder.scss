@@ -24,6 +24,16 @@ body[data-engrid-survey-ladder="ladder"] .body-main {
   border: 7px double var(--color_cta);
 }
 
+body[data-engrid-survey-ladder="ladder"] {
+  .survey-ladder .en__field > .en__field__label:not(.en__field__label--item) {
+    padding-top: 0;
+  }
+
+  .en__submit button {
+    margin-bottom: 0;
+  }
+}
+
 // The survey's thank-you page fills the box (see fillIframe) with its message
 // centered
 body[data-engrid-survey-ladder="ladder"][data-engrid-survey-ladder-step="thank-you"]
