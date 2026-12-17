@@ -19,7 +19,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Thursday, December 17, 2026 @ 16:14:10 ET
+ *  Date: Thursday, December 17, 2026 @ 16:24:05 ET
  *  By: pedroluan
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -9451,8 +9451,12 @@ body[data-engrid-survey-ladder=ladder][data-engrid-survey-ladder-step=thank-you]
   color:inherit;
 }
 
-.survey-ladder-saved{
+body:not(#en__pagebuilder) .survey-ladder-saved{
   display:none;
+}
+
+body#en__pagebuilder .survey-ladder-saved{
+  outline:2px dashed currentColor;
 }
 
 .survey-ladder-thank-you:focus{
