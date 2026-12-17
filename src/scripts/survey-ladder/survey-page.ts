@@ -19,7 +19,9 @@ import {
 } from "./recent-answers";
 import {
   LADDER_PARAM,
+  SUBTHEME_PARAM,
   isEmbeddedOnThankYouPage,
+  isSafeSubtheme,
   logger,
   resizeIframe,
 } from "./shared";
@@ -28,12 +30,21 @@ const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
 const ERROR_FALLBACK = "Please choose at least one option.";
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
+// The brand's subtheme for this survey page, in this tab (keepSubtheme)
+const SUBTHEME_KEY = "engrid-survey-ladder-subtheme"; // sessionStorage
+
+interface SavedSubtheme {
+  page: number; // The survey page, so no other page in the tab takes it
+  subtheme: string;
+}
 
 export function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
   confirmSaved();
 
   const embedded = isEmbeddedOnThankYouPage();
+  // Before the box shows (CSS waits for "ladder"), so its color doesn't change
+  if (embedded) keepSubtheme();
 
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
@@ -157,6 +168,37 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   ENGrid.setBodyData("survey-ladder", "ladder");
   logger.log(`Showing question ${step} of ${total} (${current.fieldName})`);
   resizeIframe();
+}
+
+/**
+ * The brand's look comes on the iframe URL (parent-page.ts), and EN drops the
+ * query when it opens the survey's thank-you page (and page 1 again after an
+ * error), so those would show the template's subtheme (SAG) and its border
+ * color. With the param: kept in sessionStorage for this survey page. Without
+ * it: put back from there. Only the subtheme name is stored
+ */
+function keepSubtheme() {
+  const page = Number(ENGrid.getPageID());
+  const fromUrl = ENGrid.getUrlParameter(SUBTHEME_PARAM);
+  if (isSafeSubtheme(fromUrl)) {
+    const saved: SavedSubtheme = { page, subtheme: fromUrl };
+    try {
+      window.sessionStorage.setItem(SUBTHEME_KEY, JSON.stringify(saved));
+    } catch (e) {
+      // Blocked or full: the next page shows the template's subtheme
+    }
+    return;
+  }
+
+  let saved: SavedSubtheme | null = null;
+  try {
+    saved = JSON.parse(window.sessionStorage.getItem(SUBTHEME_KEY) || "null");
+  } catch (e) {
+    return; // Blocked or not this format
+  }
+  if (!saved || saved.page !== page || !isSafeSubtheme(saved.subtheme)) return;
+  ENGrid.setBodyData("subtheme", saved.subtheme);
+  logger.log(`Subtheme "${saved.subtheme}" kept from the survey's first page`);
 }
 
 // The survey's own thank-you page, in the iframe after the answer: same box,

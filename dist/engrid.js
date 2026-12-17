@@ -17,7 +17,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Thursday, December 3, 2026 @ 07:54:54 ET
+ *  Date: Thursday, December 17, 2026 @ 15:47:36 ET
  *  By: pedroluan
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -28477,6 +28477,15 @@ _defineProperty(remember_me_RememberMe, "SHARED_PLATFORM_DOMAINS", ["e-activist.
 // ?survey_ladder=1 in the iframe src: ladder mode even if ENgrid can't read
 // the parent URL (cross-origin, a # in it, a thank-you page on page 1)
 const LADDER_PARAM = "survey_ladder";
+
+// The survey takes the brand's look from this URL param (ENgrid's
+// UrlParamsToBodyAttrs puts it on the survey's body)
+const SUBTHEME_PARAM = "data-engrid-subtheme";
+
+// A subtheme as the theme names them (sag, tfc, ...): nothing else is used
+function isSafeSubtheme(value) {
+  return typeof value === "string" && /^[a-z0-9-]+$/.test(value);
+}
 const logger = new EngridLogger("SurveyLadder", "white", "#7a2142", "📋");
 function inIframe() {
   try {
@@ -28528,9 +28537,6 @@ const OPTIN_ATTRIBUTE = "data-survey-ladder-optin";
 // What the survey needs in the iframe: ?chain identifies the supporter,
 // survey_ladder=1 turns on ladder mode, engrid_hide drops the page chrome
 const SURVEY_QUERY = ["chain", `${LADDER_PARAM}=1`, "engrid_hide[body-headerOutside]=class", "engrid_hide[body-banner]=class", "engrid_hide[content-footer]=class", "engrid_hide[page-backgroundImage]=class"].join("&");
-// The survey takes the brand's look from this URL param (ENgrid's
-// UrlParamsToBodyAttrs puts it on the survey's body)
-const SUBTHEME_PARAM = "data-engrid-subtheme";
 const DEFAULT_SUBTHEME = "sag";
 function runOnParentPage() {
   const iframe = document.querySelector(`iframe.${IFRAME_CLASS}`);
@@ -28625,8 +28631,8 @@ function readPageId(iframe, attribute) {
  * page has none (or an unexpected one)
  */
 function surveyUrl(pageId) {
-  const subtheme = engrid_ENGrid.getBodyData("subtheme") || "";
-  const safeSubtheme = /^[a-z0-9-]+$/.test(subtheme) ? subtheme : DEFAULT_SUBTHEME;
+  const subtheme = engrid_ENGrid.getBodyData("subtheme");
+  const safeSubtheme = isSafeSubtheme(subtheme) ? subtheme : DEFAULT_SUBTHEME;
   // Debug on the donation page (e.g. assets=local) turns it on in the survey,
   // since the snippet no longer carries the URL
   const debug = engrid_ENGrid.debug ? "&debug=true" : "";
@@ -28884,10 +28890,15 @@ const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
 const ERROR_FALLBACK = "Please choose at least one option.";
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
+// The brand's subtheme for this survey page, in this tab (keepSubtheme)
+const SUBTHEME_KEY = "engrid-survey-ladder-subtheme"; // sessionStorage
+
 function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
   confirmSaved();
   const embedded = isEmbeddedOnThankYouPage();
+  // Before the box shows (CSS waits for "ladder"), so its color doesn't change
+  if (embedded) keepSubtheme();
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
     return;
@@ -28992,6 +29003,39 @@ function runLadder(formBlocks, questions) {
   resizeIframe();
 }
 
+/**
+ * The brand's look comes on the iframe URL (parent-page.ts), and EN drops the
+ * query when it opens the survey's thank-you page (and page 1 again after an
+ * error), so those would show the template's subtheme (SAG) and its border
+ * color. With the param: kept in sessionStorage for this survey page. Without
+ * it: put back from there. Only the subtheme name is stored
+ */
+function keepSubtheme() {
+  const page = Number(engrid_ENGrid.getPageID());
+  const fromUrl = engrid_ENGrid.getUrlParameter(SUBTHEME_PARAM);
+  if (isSafeSubtheme(fromUrl)) {
+    const saved = {
+      page,
+      subtheme: fromUrl
+    };
+    try {
+      window.sessionStorage.setItem(SUBTHEME_KEY, JSON.stringify(saved));
+    } catch (e) {
+      // Blocked or full: the next page shows the template's subtheme
+    }
+    return;
+  }
+  let saved = null;
+  try {
+    saved = JSON.parse(window.sessionStorage.getItem(SUBTHEME_KEY) || "null");
+  } catch (e) {
+    return; // Blocked or not this format
+  }
+  if (!saved || saved.page !== page || !isSafeSubtheme(saved.subtheme)) return;
+  engrid_ENGrid.setBodyData("subtheme", saved.subtheme);
+  logger.log(`Subtheme "${saved.subtheme}" kept from the survey's first page`);
+}
+
 // The survey's own thank-you page, in the iframe after the answer: same box,
 // filling the iframe, with the message centered (CSS)
 function setUpThankYouPage() {
@@ -29093,7 +29137,8 @@ function hideSurvey(reason) {
  * thank-you page), the parent page submits that brand's small opt-in page in
  * a hidden iframe, through ENgrid's IframeQueue. The opt-in page ID is on the
  * snippet (data-survey-ladder-optin), so one survey page serves every brand.
- * The survey also takes the donation page's subtheme (brand look).
+ * The survey also takes the donation page's subtheme (brand look), on its
+ * thank-you page too.
  *
  * Configuration errors go to console.error, with or without ?debug=true.
  */
