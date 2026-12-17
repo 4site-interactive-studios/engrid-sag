@@ -7,7 +7,13 @@
  * index.ts
  */
 import { ENGrid, IframeQueue } from "@4site/engrid-scripts";
-import { LADDER_PARAM, configError, logger } from "./shared";
+import {
+  LADDER_PARAM,
+  SUBTHEME_PARAM,
+  configError,
+  isSafeSubtheme,
+  logger,
+} from "./shared";
 
 const IFRAME_CLASS = "survey-ladder-iframe";
 // Survey page ID, on the snippet's iframe. Only the ID: the code builds the
@@ -25,9 +31,6 @@ const SURVEY_QUERY = [
   "engrid_hide[content-footer]=class",
   "engrid_hide[page-backgroundImage]=class",
 ].join("&");
-// The survey takes the brand's look from this URL param (ENgrid's
-// UrlParamsToBodyAttrs puts it on the survey's body)
-const SUBTHEME_PARAM = "data-engrid-subtheme";
 const DEFAULT_SUBTHEME = "sag";
 
 export function runOnParentPage() {
@@ -137,10 +140,8 @@ function readPageId(iframe: HTMLIFrameElement, attribute: string) {
  * page has none (or an unexpected one)
  */
 function surveyUrl(pageId: number): string {
-  const subtheme = ENGrid.getBodyData("subtheme") || "";
-  const safeSubtheme = /^[a-z0-9-]+$/.test(subtheme)
-    ? subtheme
-    : DEFAULT_SUBTHEME;
+  const subtheme = ENGrid.getBodyData("subtheme");
+  const safeSubtheme = isSafeSubtheme(subtheme) ? subtheme : DEFAULT_SUBTHEME;
   // Debug on the donation page (e.g. assets=local) turns it on in the survey,
   // since the snippet no longer carries the URL
   const debug = ENGrid.debug ? "&debug=true" : "";

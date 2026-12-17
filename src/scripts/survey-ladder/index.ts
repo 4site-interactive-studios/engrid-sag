@@ -54,7 +54,8 @@
  * thank-you page), the parent page submits that brand's small opt-in page in
  * a hidden iframe, through ENgrid's IframeQueue. The opt-in page ID is on the
  * snippet (data-survey-ladder-optin), so one survey page serves every brand.
- * The survey also takes the donation page's subtheme (brand look).
+ * The survey also takes the donation page's subtheme (brand look), on its
+ * thank-you page too.
  *
  * Configuration errors go to console.error, with or without ?debug=true.
  */
