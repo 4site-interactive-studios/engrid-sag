@@ -7,6 +7,7 @@
 import { ENGrid, EnForm } from "@4site/engrid-scripts";
 import {
   SurveyQuestion,
+  hasAnswer,
   isAnswered,
   preselect,
   readQuestion,
@@ -26,8 +27,16 @@ import {
   resizeIframe,
 } from "./shared";
 
-const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
+// EngridI18n keys, with the text used when they aren't set
+const ERROR_KEY = "surveyLadder.error";
 const ERROR_FALLBACK = "Please choose at least one option.";
+const TEXT_ERROR_KEY = "surveyLadder.errorText";
+const TEXT_ERROR_FALLBACK = "Please enter an answer.";
+
+// TypeScript 3.9's DOM types don't have it; checked in window before use
+declare const ResizeObserver: {
+  new (callback: () => void): { observe(target: Element): void };
+};
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
 // The brand's subtheme for this survey page, in this tab (keepSubtheme)
@@ -117,20 +126,13 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   });
 
   const form = EnForm.getInstance();
-  const hasAnswer = () => current.options.some((option) => option.checked);
+  watchAnswer(current);
 
-  // The click on an option makes ENgrid resend the iframe height
-  current.options.forEach((option) =>
-    option.addEventListener("change", () => {
-      if (hasAnswer()) ENGrid.removeError(current.field);
-    })
-  );
-
-  // ENgrid's A11y announces the error, ties it to the field's group and
-  // focuses the first option; setError makes ENgrid resend the iframe height
+  // ENgrid's A11y announces the error, ties it to the field (the group, for
+  // options) and focuses it; setError makes ENgrid resend the iframe height
   form.onValidate.subscribe(() => {
-    if (hasAnswer()) return;
-    ENGrid.setError(current.field, errorMessage());
+    if (hasAnswer(current)) return;
+    ENGrid.setError(current.field, errorMessage(current));
     form.validate = false;
   });
 
@@ -235,9 +237,40 @@ function focusThankYou() {
   message.focus({ preventScroll: true });
 }
 
-function errorMessage(): string {
-  const text = ENGrid.t(ERROR_KEY);
-  return text && text !== ERROR_KEY ? text : ERROR_FALLBACK;
+/**
+ * Clears the error once there's an answer. The click on an option makes
+ * ENgrid resend the iframe height; typing doesn't, so a text question resizes
+ * itself (also when the supporter drags the Text Area's corner)
+ */
+function watchAnswer(question: SurveyQuestion) {
+  if (question.kind === "choice") {
+    question.options.forEach((option) =>
+      option.addEventListener("change", () => {
+        if (hasAnswer(question)) ENGrid.removeError(question.field);
+      })
+    );
+    return;
+  }
+
+  const { box, field } = question;
+  box.addEventListener("input", () => {
+    if (!field.classList.contains("en__field--validationFailed")) return;
+    if (!hasAnswer(question)) return;
+    ENGrid.removeError(field);
+    resizeIframe();
+  });
+  if (box instanceof HTMLTextAreaElement && "ResizeObserver" in window) {
+    new ResizeObserver(() => resizeIframe()).observe(box);
+  }
+}
+
+function errorMessage(question: SurveyQuestion): string {
+  const [key, fallback] =
+    question.kind === "text"
+      ? [TEXT_ERROR_KEY, TEXT_ERROR_FALLBACK]
+      : [ERROR_KEY, ERROR_FALLBACK];
+  const text = ENGrid.t(key);
+  return text && text !== key ? text : fallback;
 }
 
 function hideSurvey(reason: string) {
