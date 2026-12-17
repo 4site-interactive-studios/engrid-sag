@@ -7,6 +7,7 @@
 import { ENGrid, EnForm } from "@4site/engrid-scripts";
 import {
   SurveyQuestion,
+  hasAnswer,
   isAnswered,
   preselect,
   readQuestion,
@@ -19,21 +20,40 @@ import {
 } from "./recent-answers";
 import {
   LADDER_PARAM,
+  SUBTHEME_PARAM,
   isEmbeddedOnThankYouPage,
+  isSafeSubtheme,
   logger,
   resizeIframe,
 } from "./shared";
 
-const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
+// EngridI18n keys, with the text used when they aren't set
+const ERROR_KEY = "surveyLadder.error";
 const ERROR_FALLBACK = "Please choose at least one option.";
+const TEXT_ERROR_KEY = "surveyLadder.errorText";
+const TEXT_ERROR_FALLBACK = "Please enter an answer.";
+
+// TypeScript 3.9's DOM types don't have it; checked in window before use
+declare const ResizeObserver: {
+  new (callback: () => void): { observe(target: Element): void };
+};
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
+// The brand's subtheme for this survey page, in this tab (keepSubtheme)
+const SUBTHEME_KEY = "engrid-survey-ladder-subtheme"; // sessionStorage
+
+interface SavedSubtheme {
+  page: number; // The survey page, so no other page in the tab takes it
+  subtheme: string;
+}
 
 export function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
   confirmSaved();
 
   const embedded = isEmbeddedOnThankYouPage();
+  // Before the box shows (CSS waits for "ladder"), so its color doesn't change
+  if (embedded) keepSubtheme();
 
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
@@ -106,20 +126,13 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   });
 
   const form = EnForm.getInstance();
-  const hasAnswer = () => current.options.some((option) => option.checked);
+  watchAnswer(current);
 
-  // The click on an option makes ENgrid resend the iframe height
-  current.options.forEach((option) =>
-    option.addEventListener("change", () => {
-      if (hasAnswer()) ENGrid.removeError(current.field);
-    })
-  );
-
-  // ENgrid's A11y announces the error, ties it to the field's group and
-  // focuses the first option; setError makes ENgrid resend the iframe height
+  // ENgrid's A11y announces the error, ties it to the field (the group, for
+  // options) and focuses it; setError makes ENgrid resend the iframe height
   form.onValidate.subscribe(() => {
-    if (hasAnswer()) return;
-    ENGrid.setError(current.field, errorMessage());
+    if (hasAnswer(current)) return;
+    ENGrid.setError(current.field, errorMessage(current));
     form.validate = false;
   });
 
@@ -159,6 +172,37 @@ function runLadder(formBlocks: HTMLElement[], questions: SurveyQuestion[]) {
   resizeIframe();
 }
 
+/**
+ * The brand's look comes on the iframe URL (parent-page.ts), and EN drops the
+ * query when it opens the survey's thank-you page (and page 1 again after an
+ * error), so those would show the template's subtheme (SAG) and its border
+ * color. With the param: kept in sessionStorage for this survey page. Without
+ * it: put back from there. Only the subtheme name is stored
+ */
+function keepSubtheme() {
+  const page = Number(ENGrid.getPageID());
+  const fromUrl = ENGrid.getUrlParameter(SUBTHEME_PARAM);
+  if (isSafeSubtheme(fromUrl)) {
+    const saved: SavedSubtheme = { page, subtheme: fromUrl };
+    try {
+      window.sessionStorage.setItem(SUBTHEME_KEY, JSON.stringify(saved));
+    } catch (e) {
+      // Blocked or full: the next page shows the template's subtheme
+    }
+    return;
+  }
+
+  let saved: SavedSubtheme | null = null;
+  try {
+    saved = JSON.parse(window.sessionStorage.getItem(SUBTHEME_KEY) || "null");
+  } catch (e) {
+    return; // Blocked or not this format
+  }
+  if (!saved || saved.page !== page || !isSafeSubtheme(saved.subtheme)) return;
+  ENGrid.setBodyData("subtheme", saved.subtheme);
+  logger.log(`Subtheme "${saved.subtheme}" kept from the survey's first page`);
+}
+
 // The survey's own thank-you page, in the iframe after the answer: same box,
 // filling the iframe, with the message centered (CSS)
 function setUpThankYouPage() {
@@ -193,9 +237,40 @@ function focusThankYou() {
   message.focus({ preventScroll: true });
 }
 
-function errorMessage(): string {
-  const text = ENGrid.t(ERROR_KEY);
-  return text && text !== ERROR_KEY ? text : ERROR_FALLBACK;
+/**
+ * Clears the error once there's an answer. The click on an option makes
+ * ENgrid resend the iframe height; typing doesn't, so a text question resizes
+ * itself (also when the supporter drags the Text Area's corner)
+ */
+function watchAnswer(question: SurveyQuestion) {
+  if (question.kind === "choice") {
+    question.options.forEach((option) =>
+      option.addEventListener("change", () => {
+        if (hasAnswer(question)) ENGrid.removeError(question.field);
+      })
+    );
+    return;
+  }
+
+  const { box, field } = question;
+  box.addEventListener("input", () => {
+    if (!field.classList.contains("en__field--validationFailed")) return;
+    if (!hasAnswer(question)) return;
+    ENGrid.removeError(field);
+    resizeIframe();
+  });
+  if (box instanceof HTMLTextAreaElement && "ResizeObserver" in window) {
+    new ResizeObserver(() => resizeIframe()).observe(box);
+  }
+}
+
+function errorMessage(question: SurveyQuestion): string {
+  const [key, fallback] =
+    question.kind === "text"
+      ? [TEXT_ERROR_KEY, TEXT_ERROR_FALLBACK]
+      : [ERROR_KEY, ERROR_FALLBACK];
+  const text = ENGrid.t(key);
+  return text && text !== key ? text : fallback;
 }
 
 function hideSurvey(reason: string) {

@@ -1,8 +1,9 @@
 /**
  * Survey Ladder: reading the questions on the survey page. Each question is a
- * Form Block with the class "survey-ladder" holding one Checkbox or Radio
- * custom field; its saved answer comes from a merge tag in the Text Block
- * with the class "survey-ladder-saved". Overview in index.ts
+ * Form Block with the class "survey-ladder" holding one custom field: Checkbox
+ * or Radio (a "choice" question) or Text or Text Area (a "text" question). Its
+ * saved answer comes from a merge tag in the Text Block with the class
+ * "survey-ladder-saved". Overview in index.ts
  */
 import { configError, logger } from "./shared";
 
@@ -10,28 +11,36 @@ const SAVED_CLASS = "survey-ladder-saved";
 
 export type MergeTagState = "rendered" | "raw" | "missing";
 
-export interface SurveyQuestion {
+export type TextBox = HTMLInputElement | HTMLTextAreaElement;
+
+export type SurveyQuestion = {
   formBlock: HTMLElement;
   field: HTMLElement; // The .en__field wrapper, for errors
   fieldName: string; // e.g. supporter.NOT_TAGGED_20
-  options: HTMLInputElement[];
   mergeTag: MergeTagState;
-  saved: string[]; // Values from the merge tag
-}
+  saved: string[]; // Values from the merge tag (one for a text question)
+} & (
+  | { kind: "choice"; options: HTMLInputElement[] }
+  | { kind: "text"; box: TextBox }
+);
+
+const CHOICE_SELECTOR =
+  'input[type="checkbox"][name^="supporter."], input[type="radio"][name^="supporter."]';
+const TEXT_SELECTOR =
+  'textarea[name^="supporter."], input[type="text"][name^="supporter."]';
 
 // Null for a broken block, which is logged and left out
 export function readQuestion(formBlock: HTMLElement): SurveyQuestion | null {
   const options = Array.from(
-    formBlock.querySelectorAll<HTMLInputElement>(
-      'input[type="checkbox"][name^="supporter."], input[type="radio"][name^="supporter."]'
-    )
+    formBlock.querySelectorAll<HTMLInputElement>(CHOICE_SELECTOR)
   );
-  const names = options
-    .map((option) => option.name)
+  const boxes = Array.from(formBlock.querySelectorAll<TextBox>(TEXT_SELECTOR));
+  const names = [...options, ...boxes]
+    .map((input) => input.name)
     .filter((name, index, all) => all.indexOf(name) === index);
   if (names.length !== 1) {
     configError(
-      `A survey-ladder Form Block needs exactly one Checkbox or Radio field, found ${
+      `A survey-ladder Form Block needs exactly one Checkbox, Radio, Text or Text Area field, found ${
         names.length
       }${names.length ? ` (${names.join(", ")})` : ""}. Skipped`
     );
@@ -40,13 +49,17 @@ export function readQuestion(formBlock: HTMLElement): SurveyQuestion | null {
 
   const fieldName = names[0];
   const key = fieldName.replace(/^supporter\./, "");
-  const field = options[0].closest<HTMLElement>(".en__field");
+  const isText = boxes.length > 0;
+  const field = (isText ? boxes[0] : options[0]).closest<HTMLElement>(
+    ".en__field"
+  );
   if (!field) {
     configError(`${fieldName} has no .en__field wrapper. Skipped`);
     return null;
   }
 
-  labelGroup(field, key);
+  // A text field's label already points to its box (for=)
+  if (!isText) labelGroup(field, key);
 
   const savedElement = document.querySelector(
     `.${SAVED_CLASS}--${CSS.escape(key)}`
@@ -58,18 +71,30 @@ export function readQuestion(formBlock: HTMLElement): SurveyQuestion | null {
     configError(
       `No merge tag found for ${fieldName} (expected .${SAVED_CLASS}--${key}). Skipped on thank-you pages`
     );
-  } else if (text.indexOf("{") !== -1) {
-    // Any brace, not only {user_data~...}: a tag with a typo in its syntax
-    // is caught too, instead of being read as an answer
+  } else if (
+    isText ? /^\s*\{[^{}]*\}\s*$/.test(text) : text.indexOf("{") !== -1
+  ) {
+    // Choice: any brace, not only {user_data~...}, so a tag with a typo in
+    // its syntax is caught too, instead of being read as an answer. Text: the
+    // supporter's own words can have braces, so only a tag left as it is
+    // (the whole text in braces)
     mergeTag = "raw";
   }
 
+  const common = { formBlock, field, fieldName, mergeTag };
+  if (isText) {
+    const answer = mergeTag === "rendered" ? text.trim() : "";
+    return {
+      ...common,
+      kind: "text",
+      box: boxes[0],
+      saved: answer ? [answer] : [],
+    };
+  }
   return {
-    formBlock,
-    field,
-    fieldName,
+    ...common,
+    kind: "choice",
     options,
-    mergeTag,
     saved:
       mergeTag === "rendered"
         ? parseSaved(text, options, options[0].type === "radio")
@@ -89,23 +114,35 @@ export function reportRawMergeTags(questions: SurveyQuestion[]) {
     );
 }
 
-// Answered: the merge tag has saved values, or EN pre-checked an option
+// Answered: the merge tag has saved values, or EN pre-filled the field
 export function isAnswered(question: SurveyQuestion): boolean {
-  return (
-    question.saved.length > 0 ||
-    question.options.some((option) => option.checked)
-  );
+  return question.saved.length > 0 || hasAnswer(question);
 }
 
-// Pre-checks the saved options when EN didn't (e.g. a ?chain redirect)
+// What's on the page now: an option checked, or text in the box
+export function hasAnswer(question: SurveyQuestion): boolean {
+  if (question.kind === "text") return question.box.value.trim() !== "";
+  return question.options.some((option) => option.checked);
+}
+
+/**
+ * Pre-fills the saved answer when EN didn't (e.g. a ?chain redirect), so
+ * submitting the page keeps it. A text answer comes from the merge tag's
+ * text, so line breaks EN turned into <br> come back as one line
+ */
 export function preselect(question: SurveyQuestion) {
   if (question.saved.length === 0) return;
-  if (question.options.some((option) => option.checked)) return;
-  question.options.forEach((option) => {
-    option.checked = question.saved.indexOf(option.value) !== -1;
+  if (hasAnswer(question)) return;
+  if (question.kind === "text") {
+    question.box.value = question.saved[0];
+    return;
+  }
+  const { options, saved } = question;
+  options.forEach((option) => {
+    option.checked = saved.indexOf(option.value) !== -1;
   });
-  const unknown = question.saved.filter(
-    (value) => !question.options.some((option) => option.value === value)
+  const unknown = saved.filter(
+    (value) => !options.some((option) => option.value === value)
   );
   if (unknown.length > 0) {
     logger.log(

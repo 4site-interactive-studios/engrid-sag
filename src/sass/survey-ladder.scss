@@ -124,9 +124,14 @@ body[data-engrid-survey-ladder="ladder"][data-engrid-survey-ladder-step="thank-y
   }
 }
 
-// Survey page: the Text Block with the supporter data merge tag of each question
-.survey-ladder-saved {
+// Survey page: the Text Block with the supporter data merge tag of each
+// question. Hidden on the page, shown in the page builder so it can be edited
+body:not(#en__pagebuilder) .survey-ladder-saved {
   display: none;
+}
+
+body#en__pagebuilder .survey-ladder-saved {
+  outline: 2px dashed currentColor;
 }
 
 // Survey's thank-you message: focused for screen readers (see focusThankYou),

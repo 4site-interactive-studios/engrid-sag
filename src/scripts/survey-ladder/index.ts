@@ -17,9 +17,10 @@
  * src/index.ts).
  *
  * Each question is a Form Block with the classes "survey-ladder" and
- * "direction-column", holding one custom supporter field of type Checkbox or
- * Radio. EN renders the options and saves the checked ones as a
- * comma-separated list (a single value for Radio).
+ * "direction-column", holding one custom supporter field of type Checkbox,
+ * Radio, Text or Text Area. EN renders the options and saves the checked ones
+ * as a comma-separated list (a single value for Radio); Text and Text Area
+ * save what the supporter typed.
  *
  * Saved answers come from EN supporter data merge tags, since ?chain fills the
  * email but not custom supporter fields. One Text Block with the class
@@ -32,8 +33,8 @@
  * nothing can be logged.
  *
  * Survey page in an iframe on a donation thank-you page (the ladder): shows
- * only the first question with no saved answer, and at least one option is
- * required. Only questions whose merge tag rendered take part; the others
+ * only the first question with no saved answer, and an answer is required (an
+ * option, or some text). Only questions whose merge tag rendered take part; the others
  * can't tell answered from unanswered and would show forever. Shows nothing
  * when EN doesn't know the supporter (no email, or no merge tag rendered).
  * CSS hides the survey inside any iframe until this script picks the question,
@@ -43,7 +44,7 @@
  * Survey page anywhere else (opened directly, from an email campaign link, or
  * chained from another page): every question shows. EN pre-checks the options
  * itself when it pre-fills the page; when it doesn't (a ?chain redirect), the
- * options in the merge tag are pre-checked here, so an earlier answer is kept.
+ * answer in the merge tag is filled in here, so an earlier answer is kept.
  *
  * Parent thank-you page (iframe with the class "survey-ladder-iframe" and the
  * survey page ID in data-survey-ladder-page): loads the survey only on
@@ -54,7 +55,8 @@
  * thank-you page), the parent page submits that brand's small opt-in page in
  * a hidden iframe, through ENgrid's IframeQueue. The opt-in page ID is on the
  * snippet (data-survey-ladder-optin), so one survey page serves every brand.
- * The survey also takes the donation page's subtheme (brand look).
+ * The survey also takes the donation page's subtheme (brand look), on its
+ * thank-you page too.
  *
  * Configuration errors go to console.error, with or without ?debug=true.
  */

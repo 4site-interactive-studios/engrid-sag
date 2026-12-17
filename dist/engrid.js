@@ -17,7 +17,7 @@
  *
  *  ENGRID PAGE TEMPLATE ASSETS
  *
- *  Date: Thursday, December 3, 2026 @ 07:54:54 ET
+ *  Date: Thursday, December 17, 2026 @ 16:24:05 ET
  *  By: pedroluan
  *  ENGrid styles: v0.28.3
  *  ENGrid scripts: v0.28.5
@@ -28477,6 +28477,15 @@ _defineProperty(remember_me_RememberMe, "SHARED_PLATFORM_DOMAINS", ["e-activist.
 // ?survey_ladder=1 in the iframe src: ladder mode even if ENgrid can't read
 // the parent URL (cross-origin, a # in it, a thank-you page on page 1)
 const LADDER_PARAM = "survey_ladder";
+
+// The survey takes the brand's look from this URL param (ENgrid's
+// UrlParamsToBodyAttrs puts it on the survey's body)
+const SUBTHEME_PARAM = "data-engrid-subtheme";
+
+// A subtheme as the theme names them (sag, tfc, ...): nothing else is used
+function isSafeSubtheme(value) {
+  return typeof value === "string" && /^[a-z0-9-]+$/.test(value);
+}
 const logger = new EngridLogger("SurveyLadder", "white", "#7a2142", "📋");
 function inIframe() {
   try {
@@ -28528,9 +28537,6 @@ const OPTIN_ATTRIBUTE = "data-survey-ladder-optin";
 // What the survey needs in the iframe: ?chain identifies the supporter,
 // survey_ladder=1 turns on ladder mode, engrid_hide drops the page chrome
 const SURVEY_QUERY = ["chain", `${LADDER_PARAM}=1`, "engrid_hide[body-headerOutside]=class", "engrid_hide[body-banner]=class", "engrid_hide[content-footer]=class", "engrid_hide[page-backgroundImage]=class"].join("&");
-// The survey takes the brand's look from this URL param (ENgrid's
-// UrlParamsToBodyAttrs puts it on the survey's body)
-const SUBTHEME_PARAM = "data-engrid-subtheme";
 const DEFAULT_SUBTHEME = "sag";
 function runOnParentPage() {
   const iframe = document.querySelector(`iframe.${IFRAME_CLASS}`);
@@ -28625,8 +28631,8 @@ function readPageId(iframe, attribute) {
  * page has none (or an unexpected one)
  */
 function surveyUrl(pageId) {
-  const subtheme = engrid_ENGrid.getBodyData("subtheme") || "";
-  const safeSubtheme = /^[a-z0-9-]+$/.test(subtheme) ? subtheme : DEFAULT_SUBTHEME;
+  const subtheme = engrid_ENGrid.getBodyData("subtheme");
+  const safeSubtheme = isSafeSubtheme(subtheme) ? subtheme : DEFAULT_SUBTHEME;
   // Debug on the donation page (e.g. assets=local) turns it on in the survey,
   // since the snippet no longer carries the URL
   const debug = engrid_ENGrid.debug ? "&debug=true" : "";
@@ -28673,49 +28679,73 @@ function getIframePageNumber(iframe) {
   }
 }
 ;// ./src/scripts/survey-ladder/questions.ts
+
+function questions_ownKeys(e, r) { var t = Object.keys(e); if (Object.getOwnPropertySymbols) { var o = Object.getOwnPropertySymbols(e); r && (o = o.filter(function (r) { return Object.getOwnPropertyDescriptor(e, r).enumerable; })), t.push.apply(t, o); } return t; }
+function questions_objectSpread(e) { for (var r = 1; r < arguments.length; r++) { var t = null != arguments[r] ? arguments[r] : {}; r % 2 ? questions_ownKeys(Object(t), !0).forEach(function (r) { _defineProperty(e, r, t[r]); }) : Object.getOwnPropertyDescriptors ? Object.defineProperties(e, Object.getOwnPropertyDescriptors(t)) : questions_ownKeys(Object(t)).forEach(function (r) { Object.defineProperty(e, r, Object.getOwnPropertyDescriptor(t, r)); }); } return e; }
 /**
  * Survey Ladder: reading the questions on the survey page. Each question is a
- * Form Block with the class "survey-ladder" holding one Checkbox or Radio
- * custom field; its saved answer comes from a merge tag in the Text Block
- * with the class "survey-ladder-saved". Overview in index.ts
+ * Form Block with the class "survey-ladder" holding one custom field: Checkbox
+ * or Radio (a "choice" question) or Text or Text Area (a "text" question). Its
+ * saved answer comes from a merge tag in the Text Block with the class
+ * "survey-ladder-saved". Overview in index.ts
  */
-
+;
 const SAVED_CLASS = "survey-ladder-saved";
+const CHOICE_SELECTOR = 'input[type="checkbox"][name^="supporter."], input[type="radio"][name^="supporter."]';
+const TEXT_SELECTOR = 'textarea[name^="supporter."], input[type="text"][name^="supporter."]';
+
 // Null for a broken block, which is logged and left out
 function readQuestion(formBlock) {
-  const options = Array.from(formBlock.querySelectorAll('input[type="checkbox"][name^="supporter."], input[type="radio"][name^="supporter."]'));
-  const names = options.map(option => option.name).filter((name, index, all) => all.indexOf(name) === index);
+  const options = Array.from(formBlock.querySelectorAll(CHOICE_SELECTOR));
+  const boxes = Array.from(formBlock.querySelectorAll(TEXT_SELECTOR));
+  const names = [...options, ...boxes].map(input => input.name).filter((name, index, all) => all.indexOf(name) === index);
   if (names.length !== 1) {
-    configError(`A survey-ladder Form Block needs exactly one Checkbox or Radio field, found ${names.length}${names.length ? ` (${names.join(", ")})` : ""}. Skipped`);
+    configError(`A survey-ladder Form Block needs exactly one Checkbox, Radio, Text or Text Area field, found ${names.length}${names.length ? ` (${names.join(", ")})` : ""}. Skipped`);
     return null;
   }
   const fieldName = names[0];
   const key = fieldName.replace(/^supporter\./, "");
-  const field = options[0].closest(".en__field");
+  const isText = boxes.length > 0;
+  const field = (isText ? boxes[0] : options[0]).closest(".en__field");
   if (!field) {
     configError(`${fieldName} has no .en__field wrapper. Skipped`);
     return null;
   }
-  labelGroup(field, key);
+
+  // A text field's label already points to its box (for=)
+  if (!isText) labelGroup(field, key);
   const savedElement = document.querySelector(`.${SAVED_CLASS}--${CSS.escape(key)}`);
   const text = savedElement?.textContent || "";
   let mergeTag = "rendered";
   if (!savedElement) {
     mergeTag = "missing";
     configError(`No merge tag found for ${fieldName} (expected .${SAVED_CLASS}--${key}). Skipped on thank-you pages`);
-  } else if (text.indexOf("{") !== -1) {
-    // Any brace, not only {user_data~...}: a tag with a typo in its syntax
-    // is caught too, instead of being read as an answer
+  } else if (isText ? /^\s*\{[^{}]*\}\s*$/.test(text) : text.indexOf("{") !== -1) {
+    // Choice: any brace, not only {user_data~...}, so a tag with a typo in
+    // its syntax is caught too, instead of being read as an answer. Text: the
+    // supporter's own words can have braces, so only a tag left as it is
+    // (the whole text in braces)
     mergeTag = "raw";
   }
-  return {
+  const common = {
     formBlock,
     field,
     fieldName,
-    options,
-    mergeTag,
-    saved: mergeTag === "rendered" ? parseSaved(text, options, options[0].type === "radio") : []
+    mergeTag
   };
+  if (isText) {
+    const answer = mergeTag === "rendered" ? text.trim() : "";
+    return questions_objectSpread(questions_objectSpread({}, common), {}, {
+      kind: "text",
+      box: boxes[0],
+      saved: answer ? [answer] : []
+    });
+  }
+  return questions_objectSpread(questions_objectSpread({}, common), {}, {
+    kind: "choice",
+    options,
+    saved: mergeTag === "rendered" ? parseSaved(text, options, options[0].type === "radio") : []
+  });
 }
 
 // For a known supporter, a raw merge tag is one EN didn't process (e.g. a typo
@@ -28724,19 +28754,37 @@ function reportRawMergeTags(questions) {
   questions.filter(question => question.mergeTag === "raw").forEach(question => configError(`The merge tag for ${question.fieldName} didn't render (check its syntax). Skipped on thank-you pages`));
 }
 
-// Answered: the merge tag has saved values, or EN pre-checked an option
+// Answered: the merge tag has saved values, or EN pre-filled the field
 function isAnswered(question) {
-  return question.saved.length > 0 || question.options.some(option => option.checked);
+  return question.saved.length > 0 || hasAnswer(question);
 }
 
-// Pre-checks the saved options when EN didn't (e.g. a ?chain redirect)
+// What's on the page now: an option checked, or text in the box
+function hasAnswer(question) {
+  if (question.kind === "text") return question.box.value.trim() !== "";
+  return question.options.some(option => option.checked);
+}
+
+/**
+ * Pre-fills the saved answer when EN didn't (e.g. a ?chain redirect), so
+ * submitting the page keeps it. A text answer comes from the merge tag's
+ * text, so line breaks EN turned into <br> come back as one line
+ */
 function preselect(question) {
   if (question.saved.length === 0) return;
-  if (question.options.some(option => option.checked)) return;
-  question.options.forEach(option => {
-    option.checked = question.saved.indexOf(option.value) !== -1;
+  if (hasAnswer(question)) return;
+  if (question.kind === "text") {
+    question.box.value = question.saved[0];
+    return;
+  }
+  const {
+    options,
+    saved
+  } = question;
+  options.forEach(option => {
+    option.checked = saved.indexOf(option.value) !== -1;
   });
-  const unknown = question.saved.filter(value => !question.options.some(option => option.value === value));
+  const unknown = saved.filter(value => !options.some(option => option.value === value));
   if (unknown.length > 0) {
     logger.log(`Saved values not in ${question.fieldName}'s options: ${unknown.join(" | ")}`);
   }
@@ -28880,14 +28928,26 @@ function removeItem(kind, key) {
 
 
 
-const ERROR_KEY = "surveyLadder.error"; // EngridI18n key
+
+// EngridI18n keys, with the text used when they aren't set
+const ERROR_KEY = "surveyLadder.error";
 const ERROR_FALLBACK = "Please choose at least one option.";
+const TEXT_ERROR_KEY = "surveyLadder.errorText";
+const TEXT_ERROR_FALLBACK = "Please enter an answer.";
+
+// TypeScript 3.9's DOM types don't have it; checked in window before use
+
 // On a block of the survey's own thank-you page
 const THANK_YOU_CLASS = "survey-ladder-thank-you";
+// The brand's subtheme for this survey page, in this tab (keepSubtheme)
+const SUBTHEME_KEY = "engrid-survey-ladder-subtheme"; // sessionStorage
+
 function runOnSurveyPage() {
   // On the survey's thank-you page: remember the answer just saved
   confirmSaved();
   const embedded = isEmbeddedOnThankYouPage();
+  // Before the box shows (CSS waits for "ladder"), so its color doesn't change
+  if (embedded) keepSubtheme();
   if (embedded && document.querySelector(`.${THANK_YOU_CLASS}`)) {
     setUpThankYouPage();
     return;
@@ -28946,18 +29006,13 @@ function runLadder(formBlocks, questions) {
     if (formBlock !== current.formBlock) formBlock.remove();
   });
   const form = EnForm.getInstance();
-  const hasAnswer = () => current.options.some(option => option.checked);
+  watchAnswer(current);
 
-  // The click on an option makes ENgrid resend the iframe height
-  current.options.forEach(option => option.addEventListener("change", () => {
-    if (hasAnswer()) engrid_ENGrid.removeError(current.field);
-  }));
-
-  // ENgrid's A11y announces the error, ties it to the field's group and
-  // focuses the first option; setError makes ENgrid resend the iframe height
+  // ENgrid's A11y announces the error, ties it to the field (the group, for
+  // options) and focuses it; setError makes ENgrid resend the iframe height
   form.onValidate.subscribe(() => {
-    if (hasAnswer()) return;
-    engrid_ENGrid.setError(current.field, errorMessage());
+    if (hasAnswer(current)) return;
+    engrid_ENGrid.setError(current.field, errorMessage(current));
     form.validate = false;
   });
 
@@ -28990,6 +29045,39 @@ function runLadder(formBlocks, questions) {
   engrid_ENGrid.setBodyData("survey-ladder", "ladder");
   logger.log(`Showing question ${step} of ${total} (${current.fieldName})`);
   resizeIframe();
+}
+
+/**
+ * The brand's look comes on the iframe URL (parent-page.ts), and EN drops the
+ * query when it opens the survey's thank-you page (and page 1 again after an
+ * error), so those would show the template's subtheme (SAG) and its border
+ * color. With the param: kept in sessionStorage for this survey page. Without
+ * it: put back from there. Only the subtheme name is stored
+ */
+function keepSubtheme() {
+  const page = Number(engrid_ENGrid.getPageID());
+  const fromUrl = engrid_ENGrid.getUrlParameter(SUBTHEME_PARAM);
+  if (isSafeSubtheme(fromUrl)) {
+    const saved = {
+      page,
+      subtheme: fromUrl
+    };
+    try {
+      window.sessionStorage.setItem(SUBTHEME_KEY, JSON.stringify(saved));
+    } catch (e) {
+      // Blocked or full: the next page shows the template's subtheme
+    }
+    return;
+  }
+  let saved = null;
+  try {
+    saved = JSON.parse(window.sessionStorage.getItem(SUBTHEME_KEY) || "null");
+  } catch (e) {
+    return; // Blocked or not this format
+  }
+  if (!saved || saved.page !== page || !isSafeSubtheme(saved.subtheme)) return;
+  engrid_ENGrid.setBodyData("subtheme", saved.subtheme);
+  logger.log(`Subtheme "${saved.subtheme}" kept from the survey's first page`);
 }
 
 // The survey's own thank-you page, in the iframe after the answer: same box,
@@ -29027,9 +29115,37 @@ function focusThankYou() {
     preventScroll: true
   });
 }
-function errorMessage() {
-  const text = engrid_ENGrid.t(ERROR_KEY);
-  return text && text !== ERROR_KEY ? text : ERROR_FALLBACK;
+
+/**
+ * Clears the error once there's an answer. The click on an option makes
+ * ENgrid resend the iframe height; typing doesn't, so a text question resizes
+ * itself (also when the supporter drags the Text Area's corner)
+ */
+function watchAnswer(question) {
+  if (question.kind === "choice") {
+    question.options.forEach(option => option.addEventListener("change", () => {
+      if (hasAnswer(question)) engrid_ENGrid.removeError(question.field);
+    }));
+    return;
+  }
+  const {
+    box,
+    field
+  } = question;
+  box.addEventListener("input", () => {
+    if (!field.classList.contains("en__field--validationFailed")) return;
+    if (!hasAnswer(question)) return;
+    engrid_ENGrid.removeError(field);
+    resizeIframe();
+  });
+  if (box instanceof HTMLTextAreaElement && "ResizeObserver" in window) {
+    new ResizeObserver(() => resizeIframe()).observe(box);
+  }
+}
+function errorMessage(question) {
+  const [key, fallback] = question.kind === "text" ? [TEXT_ERROR_KEY, TEXT_ERROR_FALLBACK] : [ERROR_KEY, ERROR_FALLBACK];
+  const text = engrid_ENGrid.t(key);
+  return text && text !== key ? text : fallback;
 }
 function hideSurvey(reason) {
   logger.log(`Hiding the survey: ${reason}`);
@@ -29056,9 +29172,10 @@ function hideSurvey(reason) {
  * src/index.ts).
  *
  * Each question is a Form Block with the classes "survey-ladder" and
- * "direction-column", holding one custom supporter field of type Checkbox or
- * Radio. EN renders the options and saves the checked ones as a
- * comma-separated list (a single value for Radio).
+ * "direction-column", holding one custom supporter field of type Checkbox,
+ * Radio, Text or Text Area. EN renders the options and saves the checked ones
+ * as a comma-separated list (a single value for Radio); Text and Text Area
+ * save what the supporter typed.
  *
  * Saved answers come from EN supporter data merge tags, since ?chain fills the
  * email but not custom supporter fields. One Text Block with the class
@@ -29071,8 +29188,8 @@ function hideSurvey(reason) {
  * nothing can be logged.
  *
  * Survey page in an iframe on a donation thank-you page (the ladder): shows
- * only the first question with no saved answer, and at least one option is
- * required. Only questions whose merge tag rendered take part; the others
+ * only the first question with no saved answer, and an answer is required (an
+ * option, or some text). Only questions whose merge tag rendered take part; the others
  * can't tell answered from unanswered and would show forever. Shows nothing
  * when EN doesn't know the supporter (no email, or no merge tag rendered).
  * CSS hides the survey inside any iframe until this script picks the question,
@@ -29082,7 +29199,7 @@ function hideSurvey(reason) {
  * Survey page anywhere else (opened directly, from an email campaign link, or
  * chained from another page): every question shows. EN pre-checks the options
  * itself when it pre-fills the page; when it doesn't (a ?chain redirect), the
- * options in the merge tag are pre-checked here, so an earlier answer is kept.
+ * answer in the merge tag is filled in here, so an earlier answer is kept.
  *
  * Parent thank-you page (iframe with the class "survey-ladder-iframe" and the
  * survey page ID in data-survey-ladder-page): loads the survey only on
@@ -29093,7 +29210,8 @@ function hideSurvey(reason) {
  * thank-you page), the parent page submits that brand's small opt-in page in
  * a hidden iframe, through ENgrid's IframeQueue. The opt-in page ID is on the
  * snippet (data-survey-ladder-optin), so one survey page serves every brand.
- * The survey also takes the donation page's subtheme (brand look).
+ * The survey also takes the donation page's subtheme (brand look), on its
+ * thank-you page too.
  *
  * Configuration errors go to console.error, with or without ?debug=true.
  */

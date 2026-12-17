@@ -7,6 +7,15 @@ import { ENGrid, EngridLogger } from "@4site/engrid-scripts";
 // the parent URL (cross-origin, a # in it, a thank-you page on page 1)
 export const LADDER_PARAM = "survey_ladder";
 
+// The survey takes the brand's look from this URL param (ENgrid's
+// UrlParamsToBodyAttrs puts it on the survey's body)
+export const SUBTHEME_PARAM = "data-engrid-subtheme";
+
+// A subtheme as the theme names them (sag, tfc, ...): nothing else is used
+export function isSafeSubtheme(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9-]+$/.test(value);
+}
+
 export const logger = new EngridLogger(
   "SurveyLadder",
   "white",
