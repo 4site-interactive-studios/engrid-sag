@@ -134,6 +134,26 @@ body#en__pagebuilder .survey-ladder-saved {
   outline: 2px dashed currentColor;
 }
 
+// Page builder only: each question shows its field's code (e.g. NOT_TAGGED_40)
+// above it, to match its merge tag in "survey-ladder-saved". The builder
+// doesn't run the theme's scripts, and CSS can't read the code from the field's
+// class, so there's one rule per number, up to $survey-ladder-last-field
+$survey-ladder-last-field: 100;
+
+body#en__pagebuilder .survey-ladder .en__field::before {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.25rem;
+  font: 0.75rem/1.4 monospace;
+  opacity: 0.7;
+}
+
+@for $i from 1 through $survey-ladder-last-field {
+  body#en__pagebuilder .survey-ladder .en__field--NOT_TAGGED_#{$i}::before {
+    content: "NOT_TAGGED_#{$i}";
+  }
+}
+
 // Survey's thank-you message: focused for screen readers (see focusThankYou),
 // with no focus ring, since it isn't a control
 .survey-ladder-thank-you:focus {
